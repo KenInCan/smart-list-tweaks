@@ -110,6 +110,32 @@ function isNestedUnder(child: LineInfo, parent: LineInfo): boolean {
 	);
 }
 
+/** True if line `lineNo` is a list item (not list-like text in a code block, math block or table). */
+export function isListItem(state: EditorState, lineNo: number): boolean {
+	return lineInfo(state, lineNo).isItem;
+}
+
+/**
+ * True if the list item on `lineNo` has an item at the same level above it, so
+ * indenting it makes it at most one level deeper than the item above.
+ * Same rule as Obsidian 1.15.1's Smart lists indent check.
+ */
+export function hasPreviousSibling(state: EditorState, lineNo: number): boolean {
+	const item = lineInfo(state, lineNo);
+	if (!item.isItem) return false;
+	for (let n = lineNo - 1; n >= 1; n--) {
+		const info = lineInfo(state, n);
+		if (info.blank || isNestedUnder(info, item)) continue;
+		if (info.isItem && info.blockquote === item.blockquote) return info.indent === item.indent;
+		// Continuation text of an item above (indented paragraph line): keep looking.
+		if (!info.isItem && info.blockquote >= item.blockquote && columnsAfterQuotes(info.prefix, item.blockquote) > 0) {
+			continue;
+		}
+		return false;
+	}
+	return false;
+}
+
 /** Line number of the first nested list item of the item on `lineNo`, or null (same rule as Obsidian 1.15). */
 export function firstNestedItemLine(state: EditorState, lineNo: number): number | null {
 	const parent = lineInfo(state, lineNo);

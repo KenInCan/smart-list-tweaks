@@ -28,7 +28,7 @@ export function patchBuiltInCommands(plugin: SmartListTweaksPlugin): void {
 		if (opt.withChildren && opt.skipBlank && smartOn()) return false;
 		return moveLines(view, dir, opt);
 	};
-	const indent = (dir: 1 | -1): Handler => (view) => indentAction(view, dir, s().indentWithChildren, smartOn());
+	const indent = (dir: 1 | -1): Handler => (view) => indentAction(view, dir, plugin.indentOptions(), smartOn());
 
 	const patches: Array<[string, Handler]> = [
 		['editor:swap-line-up', move(-1)],

@@ -10,7 +10,8 @@ Every setting follows the same rule: **on = the behavior happens**.
 
 | Section | Setting | Default | When on | When off |
 |---|---|---|---|---|
-| Indent | Indent nested items along | Off | Tab / Shift-Tab / Mod-] / Mod-[ and **Indent list** / **Unindent list** move child items too (1.15 default) | Indents only the current line (or the selected lines). No depth limit |
+| Indent | Indent nested items along | Off | Tab / Shift-Tab / Mod-] / Mod-[ and **Indent list** / **Unindent list** move child items too (1.15 default) | Indents only the current line (or the selected lines) |
+| Indent | Limit to one level deeper | Off | A list item is indented only when an item at the same level is above it, so it never ends up more than one level deeper than the item above (1.15.1 default) | No depth limit (1.14) |
 | Move line | Move nested items along | Off | **Move line up/down** moves a list item together with its child items | Only the current line (or the selected lines) moves |
 | Move line | Skip blank lines | Off | **Move line up/down** jumps over blank lines and leaves them in place | Blank lines are swapped like any other line |
 | Enter | Continue the list | On | Enter creates a new item with the same bullet, the next number, or an empty checkbox | A plain line break that only keeps the indentation (same as with Smart lists off) |
@@ -44,7 +45,8 @@ Every setting follows the same rule: **on = the behavior happens**.
 - With Smart lists off, "child items" are detected with the plugin's own rule (lines indented at least one level deeper), the same as for moving lines. This can differ from Obsidian's own detection in small details.
 - If you use the **Outliner** plugin, enable Tab / Shift-Tab and line moving in only one of the two plugins. Both handle Tab with top priority, so with both enabled, which one wins depends on load order.
 - Indentation triggered in other ways, such as `>>` / `<<` in Vim mode, is not affected.
-- The changes in Obsidian 1.15.1 (desktop early access only), "don't move children while text is selected" and "don't indent more than one level deeper", haven't been confirmed in the source. Either way, this plugin's indentation doesn't go through Obsidian's logic, so it is not affected by them.
+- **Limit to one level deeper** follows Obsidian 1.15.1's rule: in each selection, the first list item must have an item at the same level above it, otherwise that selection is not indented. Unindenting is never limited. With Smart lists on and Obsidian 1.15.0, the limit is applied by the plugin.
+- Obsidian 1.15.1's other change, "don't move children while text is selected", is not reproduced yet. It only applies where the plugin uses Obsidian's own indent or move command.
 
 ## Development
 

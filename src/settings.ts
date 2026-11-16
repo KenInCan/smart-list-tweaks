@@ -9,6 +9,8 @@ import type SmartListTweaksPlugin from './main';
 export interface SmartListTweaksSettings {
 	/** Tab / Shift-Tab / Mod-] / Mod-[ / "Indent list" also move nested items (1.15). */
 	indentWithChildren: boolean;
+	/** Indenting never makes an item more than one level deeper than the item above (1.15.1). */
+	limitIndentDepth: boolean;
 	/** "Move line up/down" moves a list item together with its nested items (1.15). */
 	moveWithChildren: boolean;
 	/** "Move line up/down" jumps over blank lines, leaving them in place (1.15). */
@@ -25,6 +27,7 @@ export interface SmartListTweaksSettings {
 
 export const DEFAULT_SETTINGS: SmartListTweaksSettings = {
 	indentWithChildren: false,
+	limitIndentDepth: false,
 	moveWithChildren: false,
 	moveSkipBlankLines: false,
 	enterContinuesList: true,
@@ -86,6 +89,11 @@ export class SmartListTweaksSettingTab extends PluginSettingTab {
 						'Indent nested items along',
 						'Tab, Shift-Tab, Mod-], Mod-[ and the "Indent list" / "Unindent list" commands also move the nested items (Obsidian 1.15). Off: only the current line or the selected lines are indented.',
 						'indentWithChildren',
+					),
+					toggle(
+						'Limit to one level deeper',
+						'Tab, Mod-] and "Indent list" only indent a list item when there is an item at the same level above it, so it never ends up more than one level deeper than the item above (Obsidian 1.15.1). Off: no depth limit.',
+						'limitIndentDepth',
 					),
 				],
 			},

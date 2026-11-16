@@ -7,7 +7,7 @@ import {
 	SmartListTweaksSettings,
 	SmartListTweaksSettingTab,
 } from './settings';
-import { indentAction } from './features/indent';
+import { indentAction, IndentOptions } from './features/indent';
 import { EnterOptions, handleEnter, handleShiftEnter } from './features/enter';
 import { createRenumberBlocker, createRenumberer } from './features/renumber';
 import { patchBuiltInCommands } from './features/commands';
@@ -21,7 +21,7 @@ export default class SmartListTweaksPlugin extends Plugin {
 		this.addSettingTab(new SmartListTweaksSettingTab(this.app, this));
 
 		const indent = (dir: 1 | -1) => (v: EditorView) =>
-			indentAction(v, dir, this.settings.indentWithChildren, this.smartListsOn());
+			indentAction(v, dir, this.indentOptions(), this.smartListsOn());
 
 		// Highest precedence so these run before Obsidian's own Tab / Enter handlers.
 		// Each handler returns false (lets Obsidian handle the key) unless it applies.
@@ -50,6 +50,13 @@ export default class SmartListTweaksPlugin extends Plugin {
 
 	smartListsOn(): boolean {
 		return isSmartListsOn(this.app);
+	}
+
+	indentOptions(): IndentOptions {
+		return {
+			withChildren: this.settings.indentWithChildren,
+			limitDepth: this.settings.limitIndentDepth,
+		};
 	}
 
 	private enterOptions(): EnterOptions {
