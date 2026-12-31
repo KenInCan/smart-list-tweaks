@@ -5,9 +5,9 @@
 import { ChangeSpec, EditorSelection, EditorState, Line, countColumn } from '@codemirror/state';
 import { getIndentUnit, indentString, indentUnit } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
-import { blockEnd, indentOf, isBlankLine, isListItemLine } from '../utils/listBlocks';
-import { hasPreviousSibling, isListItem, selectionTouchesListItem } from '../utils/listSyntax';
-import { requireApiVersion } from 'obsidian';
+import { blockEnd, indentOf, isBlankLine, isListItemLine, isUnselectedChild } from '../utils/listBlocks';
+import { hasPreviousSibling, isListItem, quoteDepthOf, selectionTouchesListItem } from '../utils/listSyntax';
+import { obsidianLeavesUnselectedChildren, obsidianLimitsIndentDepth } from '../utils/obsidianBehavior';
 
 type LineChange = (line: Line, changes: ChangeSpec[]) => void;
 
@@ -16,12 +16,13 @@ type LineChange = (line: Line, changes: ChangeSpec[]) => void;
  * must have an item at the same level above it, or the whole range is left as is.
  * Returns a per-range checker; call it with each line number the range changes.
  */
-function depthGuard(state: EditorState, limit: boolean) {
+function depthGuard(state: EditorState, limit: boolean, exempt: ReadonlySet<number> = new Set()) {
 	let checked = false;
 	return (lineNo: number): boolean => {
 		if (!limit || checked || !isListItem(state, lineNo)) return true;
 		checked = true;
-		return hasPreviousSibling(state, lineNo);
+		// An item left in place by an earlier selection range is not checked (as in Obsidian).
+		return exempt.has(lineNo) || hasPreviousSibling(state, lineNo);
 	};
 }
 
@@ -112,27 +113,53 @@ export function unindentLines(view: EditorView): boolean {
 	return run(view, changeSelectedLines(state, dedentOp(state)), 'delete.dedent');
 }
 
+interface BlockOptions {
+	/** Never indent more than one level deeper than the item above (1.15.1). */
+	limitDepth?: boolean;
+	/** With a text selection, nested items below it stay in place (1.15.1). */
+	leaveUnselected?: boolean;
+}
+
 /**
  * Like Obsidian 1.15 with Smart lists on: a list item is indented together with
  * its nested lines. `canMove` decides per item (unindent skips items already at
  * the left edge, whose nested lines are then handled one by one).
  */
-function changeBlocks(state: EditorState, f: LineChange, canMove: (lineNo: number) => boolean, limitDepth = false) {
-	let done = -1;
+function changeBlocks(
+	state: EditorState,
+	f: LineChange,
+	canMove: (lineNo: number) => boolean,
+	opt: BlockOptions = {},
+) {
+	// Lines already changed (by this or an earlier range), and items left in place.
+	const done = new Set<number>();
+	const left = new Set<number>();
 	return state.changeByRange((range) => {
 		const changes: ChangeSpec[] = [];
-		const allowed = depthGuard(state, limitDepth);
+		const allowed = depthGuard(state, !!opt.limitDepth, left);
 		const toLine = state.doc.lineAt(range.to);
 		const last = !range.empty && range.to === toLine.from && toLine.number > 1 ? toLine.number - 1 : toLine.number;
-		for (let c = Math.max(state.doc.lineAt(range.from).number, done + 1); c <= last; ) {
+		for (let c = state.doc.lineAt(range.from).number; c <= last; ) {
+			if (done.has(c)) {
+				c++;
+				continue;
+			}
 			if (!allowed(c)) return { range };
 			if (!isListItemLine(state, c)) {
 				f(state.doc.line(c), changes);
-				done = c++;
+				done.add(c++);
 			} else if (canMove(c)) {
 				const end = blockEnd(state, c);
-				for (let n = c; n <= end; n++) if (!isBlankLine(state, n)) f(state.doc.line(n), changes);
-				done = end;
+				const quote = quoteDepthOf(state, c);
+				for (let n = c; n <= end; n++) {
+					if (opt.leaveUnselected && !range.empty && n > last && isUnselectedChild(state, n, quote)) {
+						left.add(n);
+						n = blockEnd(state, n);
+						continue;
+					}
+					if (!isBlankLine(state, n)) f(state.doc.line(n), changes);
+					done.add(n);
+				}
 				c = end + 1;
 			} else c++;
 		}
@@ -144,10 +171,10 @@ function changeBlocks(state: EditorState, f: LineChange, canMove: (lineNo: numbe
 	});
 }
 
-export function indentBlocks(view: EditorView, limitDepth = false): boolean {
+export function indentBlocks(view: EditorView, opt: BlockOptions = {}): boolean {
 	const { state } = view;
 	if (state.readOnly) return false;
-	return run(view, changeBlocks(state, indentOp(state), () => true, limitDepth), 'input.indent');
+	return run(view, changeBlocks(state, indentOp(state), () => true, opt), 'input.indent');
 }
 
 export function unindentBlocks(view: EditorView): boolean {
@@ -161,25 +188,45 @@ export interface IndentOptions {
 	withChildren: boolean;
 	/** Never indent an item more than one level deeper than the item above (1.15.1). */
 	limitDepth: boolean;
+	/** With nested items along: nested items below a text selection stay in place (1.15.1). */
+	leaveUnselected: boolean;
 }
 
-/** Whether Obsidian's own indent applies the depth limit (Smart lists on, 1.15.1+). */
-function obsidianLimitsDepth(smartListsOn: boolean): boolean {
-	return smartListsOn && requireApiVersion('1.15.1');
+/**
+ * Whether Obsidian's own indent matches the 1.15.1 switches. Both only affect
+ * indenting, not unindenting, and "leave unselected" only matters with nested items.
+ */
+function obsidianIndentMatches(opt: IndentOptions, smartListsOn: boolean): boolean {
+	return (
+		opt.limitDepth === obsidianLimitsIndentDepth(smartListsOn) &&
+		(!opt.withChildren || opt.leaveUnselected === obsidianLeavesUnselectedChildren(smartListsOn))
+	);
+}
+
+/**
+ * Whether the plugin does the indenting itself. False where Obsidian's own handling
+ * already does what the settings ask:
+ *   Smart lists on  + with nested items -> Obsidian (1.15 block indent)
+ *   Smart lists off + line only         -> Obsidian (line indent)
+ * as long as the 1.15.1 switches also match, and outside lists, where both behave the same.
+ */
+export function handlesIndent(state: EditorState, dir: 1 | -1, opt: IndentOptions, smartListsOn: boolean): boolean {
+	if (state.readOnly) return false;
+	const matches = dir < 0 || obsidianIndentMatches(opt, smartListsOn);
+	if (opt.withChildren === smartListsOn && matches) return false;
+	return selectionTouchesListItem(state);
 }
 
 /**
  * Tab / Shift-Tab / Mod-] / Mod-[ and the "Indent list" commands.
- * Returns false where Obsidian's own handling already does what the settings ask:
- *   Smart lists on  + with nested items -> Obsidian (1.15 block indent)
- *   Smart lists off + line only         -> Obsidian (line indent)
- * as long as the depth limit also matches (it only affects indenting, not unindenting),
- * and outside lists, where both behave the same.
+ * Returns false to leave the key or command to Obsidian (see handlesIndent).
  */
 export function indentAction(view: EditorView, dir: 1 | -1, opt: IndentOptions, smartListsOn: boolean): boolean {
-	const depthMatches = dir < 0 || opt.limitDepth === obsidianLimitsDepth(smartListsOn);
-	if (opt.withChildren === smartListsOn && depthMatches) return false;
-	if (!selectionTouchesListItem(view.state)) return false;
-	if (opt.withChildren) return dir > 0 ? indentBlocks(view, opt.limitDepth) : unindentBlocks(view);
+	if (!handlesIndent(view.state, dir, opt, smartListsOn)) return false;
+	if (opt.withChildren) {
+		return dir > 0
+			? indentBlocks(view, { limitDepth: opt.limitDepth, leaveUnselected: opt.leaveUnselected })
+			: unindentBlocks(view);
+	}
 	return dir > 0 ? indentLines(view, opt.limitDepth) : unindentLines(view);
 }

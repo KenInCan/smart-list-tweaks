@@ -115,6 +115,11 @@ export function isListItem(state: EditorState, lineNo: number): boolean {
 	return lineInfo(state, lineNo).isItem;
 }
 
+/** Number of ">" blockquote markers at the start of line `lineNo`. */
+export function quoteDepthOf(state: EditorState, lineNo: number): number {
+	return lineInfo(state, lineNo).blockquote;
+}
+
 /**
  * True if the list item on `lineNo` has an item at the same level above it, so
  * indenting it makes it at most one level deeper than the item above.

@@ -3,7 +3,9 @@
  *
  * Obsidian's own Enter with Smart lists on (1.15):
  *   code/table/math line   -> newline keeping indentation only
- *   folded item, at end    -> new item after the folded range        (new in 1.15)
+ *   folded item, at end    -> new item after the folded range        (new in 1.15;
+ *                             the plugin also does this for the plain newline
+ *                             when "Continue the list" is off)
  *   item with nested items -> new first nested item                  (new in 1.15)
  *   otherwise              -> "continue the list" routine (as in 1.14)
  * With Smart lists off, Enter is a plain newline that keeps the indentation.
@@ -47,16 +49,30 @@ function foldStartingAt(state: EditorState, pos: number): { from: number; to: nu
 	return found;
 }
 
+/** With a single cursor at the end of a non-empty, folded list item: that fold. */
+function foldedItemAtCursor(state: EditorState): { from: number; to: number } | null {
+	const sel = state.selection;
+	if (state.readOnly || sel.ranges.length !== 1 || !sel.main.empty) return null;
+	const line = state.doc.lineAt(sel.main.head);
+	if (sel.main.head !== line.to || !isNonEmptyListItem(line)) return null;
+	return foldStartingAt(state, line.to);
+}
+
+/** Smart lists off already gives a plain newline (leave it to Obsidian); with it on, we make one. */
+const plainNewline = (view: EditorView, o: EnterOptions) => (o.smartListsOn ? insertNewlineAndIndent(view) : false);
+
 export function handleEnter(view: EditorView, o: EnterOptions): boolean {
 	const { state } = view;
 	const head = state.selection.main.head;
 	const line = state.doc.lineAt(head);
 
 	if (!o.continueList) {
-		// Smart lists off already gives a plain newline; with it on, we make one.
-		if (!o.smartListsOn || !LIST_RE.exec(line.text)?.[2]) return false;
+		if (!LIST_RE.exec(line.text)?.[2]) return false;
 		if (isInCodeMathOrTable(state, line.from, line.to)) return false;
-		return insertNewlineAndIndent(view);
+		// A plain newline at the end of a folded item would land inside the folded range.
+		const fold = o.afterFold ? foldedItemAtCursor(state) : null;
+		if (fold) return insertAfterFold(view, fold, (m) => m[1] ?? '', () => plainNewline(view, o));
+		return plainNewline(view, o);
 	}
 
 	// Code, math and tables: leave Enter to Obsidian in both modes.
@@ -66,7 +82,7 @@ export function handleEnter(view: EditorView, o: EnterOptions): boolean {
 	if (single && head === line.to && isNonEmptyListItem(line)) {
 		const fold = foldStartingAt(state, head);
 		if (fold) {
-			if (o.afterFold) return o.smartListsOn ? false : insertAfterFold(view, fold);
+			if (o.afterFold) return o.smartListsOn ? false : insertAfterFold(view, fold, nextItemPrefix, () => continueList(view));
 			return continueList(view);
 		}
 		const child = firstNestedItemLine(state, line.number);
@@ -86,15 +102,30 @@ export function handleShiftEnter(view: EditorView, o: EnterOptions): boolean {
 	return callEditorMethod(view.state.field(editorInfoField, false)?.editor, 'newlineAndIndentOnly');
 }
 
-/** Port of Obsidian 1.15's "Enter on a folded item": new item after the folded range. */
-function insertAfterFold(view: EditorView, fold: { from: number; to: number }): boolean {
+/** Start of the next item after the item matched by `m` (same marker, next number, empty checkbox). */
+function nextItemPrefix(m: RegExpExecArray): string {
+	const [, prefix = '', , marker = '', num, delim = '', checkbox] = m;
+	return prefix + (num !== undefined ? `${+num + 1}${delim}` : marker) + (checkbox !== undefined ? '[ ] ' : '');
+}
+
+/**
+ * Port of Obsidian 1.15's "Enter on a folded item": a new line after the folded
+ * range, starting with `lineStart(match of the folded item)` — the next item, or
+ * just the indentation for a plain newline. `fallback` runs when the fold doesn't
+ * end at a line end.
+ */
+function insertAfterFold(
+	view: EditorView,
+	fold: { from: number; to: number },
+	lineStart: (m: RegExpExecArray) => string,
+	fallback: () => boolean,
+): boolean {
 	const { state } = view;
 	const { to } = fold;
-	if (to !== state.doc.lineAt(to).to) return continueList(view);
+	if (to !== state.doc.lineAt(to).to) return fallback();
 	const m = LIST_RE.exec(state.doc.lineAt(fold.from).text);
-	if (!m?.[2]) return continueList(view);
-	const [, prefix = '', , marker = '', num, delim = '', checkbox] = m;
-	const item = prefix + (num !== undefined ? `${+num + 1}${delim}` : marker) + (checkbox !== undefined ? '[ ] ' : '');
+	if (!m?.[2]) return fallback();
+	const item = lineStart(m);
 	const atEnd = to === state.doc.length;
 	// Inserting at the very end of the document would extend the fold; restore it.
 	const refold: StateEffect<unknown>[] = [];

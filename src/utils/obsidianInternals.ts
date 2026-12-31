@@ -27,11 +27,19 @@ export function callEditorMethod(editor: Editor | undefined, name: string): bool
 	return true;
 }
 
-export type EditorCommandCallback = (editor: Editor, ctx: unknown) => unknown;
+type EditorCommandCallback = (editor: Editor, ctx: unknown) => unknown;
+type EditorCheckCommandCallback = (checking: boolean, editor: Editor, ctx: unknown) => unknown;
+
+/**
+ * Replacement for a built-in command. Returns true if it handled the command, false
+ * to leave it to Obsidian. With `checking`, only reports whether it would handle it.
+ */
+export type EditorCommandOverride = (editor: Editor, checking: boolean) => boolean;
 
 interface InternalCommand {
 	id: string;
 	editorCallback?: EditorCommandCallback;
+	editorCheckCallback?: EditorCheckCommandCallback;
 }
 
 interface AppWithCommands {
@@ -39,21 +47,32 @@ interface AppWithCommands {
 }
 
 /**
- * Wraps the editorCallback of a built-in command. Returns a function that restores
- * the original callback, or null if the command was not found.
+ * Puts `override` in front of a built-in command. Obsidian registers a command with
+ * either `editorCallback` or `editorCheckCallback` (the indent commands switched to
+ * the latter in 1.16), so both are supported. Returns a function that restores the
+ * original callback, or null if the command was not found.
  */
-export function wrapEditorCommand(
-	app: App,
-	id: string,
-	wrap: (original: EditorCommandCallback) => EditorCommandCallback,
-): (() => void) | null {
+export function overrideEditorCommand(app: App, id: string, override: EditorCommandOverride): (() => void) | null {
 	const command = (app as unknown as AppWithCommands).commands?.commands?.[id];
-	const original = command?.editorCallback;
-	if (!command || typeof original !== 'function') return null;
-	const wrapped = wrap(original);
+	if (!command) return null;
+
+	// Obsidian prefers editorCheckCallback when a command has both.
+	const originalCheck = command.editorCheckCallback;
+	if (typeof originalCheck === 'function') {
+		const wrapped: EditorCheckCommandCallback = (checking, editor, ctx) =>
+			override(editor, checking) || originalCheck(checking, editor, ctx);
+		command.editorCheckCallback = wrapped;
+		return () => {
+			// Only restore if nobody replaced our wrapper in the meantime.
+			if (command.editorCheckCallback === wrapped) command.editorCheckCallback = originalCheck;
+		};
+	}
+
+	const original = command.editorCallback;
+	if (typeof original !== 'function') return null;
+	const wrapped: EditorCommandCallback = (editor, ctx) => override(editor, false) || original(editor, ctx);
 	command.editorCallback = wrapped;
 	return () => {
-		// Only restore if nobody replaced our wrapper in the meantime.
 		if (command.editorCallback === wrapped) command.editorCallback = original;
 	};
 }

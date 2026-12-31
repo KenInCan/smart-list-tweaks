@@ -56,6 +56,7 @@ export default class SmartListTweaksPlugin extends Plugin {
 		return {
 			withChildren: this.settings.indentWithChildren,
 			limitDepth: this.settings.limitIndentDepth,
+			leaveUnselected: this.settings.indentLeaveUnselected,
 		};
 	}
 

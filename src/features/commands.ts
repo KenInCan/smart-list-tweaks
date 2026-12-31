@@ -5,12 +5,16 @@
 import { EditorView } from '@codemirror/view';
 import { Editor } from 'obsidian';
 import type SmartListTweaksPlugin from '../main';
-import { indentAction } from './indent';
+import { handlesIndent, indentAction } from './indent';
 import { moveLines } from './moveLine';
-import { isSmartListsOn, wrapEditorCommand } from '../utils/obsidianInternals';
+import { isSmartListsOn, overrideEditorCommand } from '../utils/obsidianInternals';
+import { obsidianLeavesUnselectedChildren } from '../utils/obsidianBehavior';
 
-/** Returns true if it handled the command, false to run the original. */
-type Handler = (view: EditorView) => boolean;
+/**
+ * Returns true if it handled the command, false to run the original.
+ * With `checking`, only reports whether it would handle it.
+ */
+type Handler = (view: EditorView, checking: boolean) => boolean;
 
 function cmOf(editor: Editor): EditorView | undefined {
 	const cm = (editor as unknown as { cm?: unknown }).cm;
@@ -21,14 +25,25 @@ export function patchBuiltInCommands(plugin: SmartListTweaksPlugin): void {
 	const s = () => plugin.settings;
 	const smartOn = () => isSmartListsOn(plugin.app);
 
-	const move = (dir: -1 | 1): Handler => (view) => {
-		const opt = { withChildren: s().moveWithChildren, skipBlank: s().moveSkipBlankLines };
-		// Both on = Obsidian 1.15's own list-aware move. With Smart lists off,
-		// Obsidian's command is plain line swapping, so our version is used.
-		if (opt.withChildren && opt.skipBlank && smartOn()) return false;
-		return moveLines(view, dir, opt);
+	const move = (dir: -1 | 1): Handler => (view, checking) => {
+		const opt = {
+			withChildren: s().moveWithChildren,
+			skipBlank: s().moveSkipBlankLines,
+			leaveUnselected: s().moveLeaveUnselected,
+		};
+		// Both on = Obsidian's own list-aware move (1.15+), as long as the 1.15.1
+		// selection behavior also matches. With Smart lists off, Obsidian's
+		// command is plain line swapping, so our version is used.
+		const smart = smartOn();
+		if (opt.withChildren && opt.skipBlank && smart && opt.leaveUnselected === obsidianLeavesUnselectedChildren(smart)) {
+			return false;
+		}
+		return checking || moveLines(view, dir, opt);
 	};
-	const indent = (dir: 1 | -1): Handler => (view) => indentAction(view, dir, plugin.indentOptions(), smartOn());
+	const indent = (dir: 1 | -1): Handler => (view, checking) =>
+		checking
+			? handlesIndent(view.state, dir, plugin.indentOptions(), smartOn())
+			: indentAction(view, dir, plugin.indentOptions(), smartOn());
 
 	const patches: Array<[string, Handler]> = [
 		['editor:swap-line-up', move(-1)],
@@ -39,10 +54,9 @@ export function patchBuiltInCommands(plugin: SmartListTweaksPlugin): void {
 
 	const missing: string[] = [];
 	for (const [id, handler] of patches) {
-		const restore = wrapEditorCommand(plugin.app, id, (original) => (editor, ctx) => {
+		const restore = overrideEditorCommand(plugin.app, id, (editor, checking) => {
 			const view = cmOf(editor);
-			if (view && handler(view)) return;
-			return original(editor, ctx);
+			return !!view && handler(view, checking);
 		});
 		if (restore) plugin.register(restore);
 		else missing.push(id);

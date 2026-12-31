@@ -20,3 +20,6 @@ data.json
 
 # Exclude macOS Finder (System Explorer) View States
 .DS_Store
+
+# Local-only files (personal notes and the like), e.g. PROGRESS.local.md
+*.local.*
